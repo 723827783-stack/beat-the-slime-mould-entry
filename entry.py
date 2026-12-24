@@ -2,13 +2,16 @@
 """Design a railway from population alone: short, direct, redundant, near people.
 
 Pipeline (deterministic, no randomness):
-  1. MST over the 50 population peaks.
-  2. Greedy add shortcuts: best mean-detour reduction per km (over all peak pairs).
-  3. Greedy add edges until no bridge separates counted peaks: cut_off ~ 0.
-  4. Ruin-and-recreate local search on that backbone: drop an edge, repair the
-     violated detour/cut-off targets greedily, keep it if the backbone got shorter.
+  1. Two starting backbones: (a) MST over the 50 population peaks; (b) a TSP
+     cycle (nearest neighbour + 2-opt) over the peaks.
+  2. For each: greedily add shortcuts, best mean-detour reduction per km (over
+     all peak pairs, target DETOUR_TARGET).
+  3. Greedily add edges until no bridge separates counted peaks: cut_off ~ 0.
+  4. Ruin-and-recreate local search: drop an edge, repair the violated
+     detour/cut-off targets greedily, keep it if the backbone got shorter.
   5. Grow connected coverage spurs/links: biggest newly covered population per km
      until people_near reaches COVER_TARGET.
+  6. Keep whichever of the two backbones gives the shorter finished network.
 """
 import json, sys
 import numpy as np
@@ -17,7 +20,7 @@ from scipy.sparse import csr_matrix
 from scipy.spatial import cKDTree
 import networkx as nx
 
-DETOUR_TARGET = 1.30    # mean detour over ALL peak pairs (conservative: counted <= all)
+DETOUR_TARGET = 1.35    # mean detour over ALL peak pairs (counted subset worst ~1.40, real >= 1.41)
 COVER_TARGET = 0.82     # share of people within 1 km of track (tuned on 17 extra unseen cities)
 CUTOFF_TARGET = 0.002   # share of bridge km that strands counted peaks
 RADIUS = 1.7
@@ -136,6 +139,33 @@ def ls_backbone(pk, e, dt=DETOUR_TARGET, cto=CUTOFF_TARGET, rounds=3):
     return e
 
 
+def tsp_tour(pk):
+    """Nearest-neighbour tour from the most central peak, then 2-opt."""
+    n = len(pk); D = distmat(pk)
+    start = int(np.argmin(np.hypot(pk[:, 0], pk[:, 1])))
+    un = set(range(n)); cur = start; tour = [cur]; un.remove(cur)
+    while un:
+        nxt = min(un, key=lambda j: D[cur, j]); tour.append(nxt); un.remove(nxt); cur = nxt
+    imp = True
+    while imp:
+        imp = False
+        for i in range(1, n - 1):
+            for j in range(i + 1, min(n, i + 40)):
+                a, b = tour[i - 1], tour[i]; c = tour[j]; d = tour[(j + 1) % n]
+                if D[a, c] + D[b, d] < D[a, b] + D[c, d] - 1e-9:
+                    tour[i:j + 1] = tour[i:j + 1][::-1]; imp = True
+    return tour
+
+
+def tsp_backbone(pk):
+    """Second start for the detour/cut-off backbone: TSP cycle + chords + local search."""
+    n = len(pk); t = tsp_tour(pk)
+    e = [(int(t[i]), int(t[(i + 1) % n])) for i in range(n)]
+    e = detour_edges_only(pk, e, DETOUR_TARGET)
+    e = ls_backbone(pk, e, DETOUR_TARGET, CUTOFF_TARGET)
+    return e
+
+
 def segd(XY, a, b):
     d = b - a; L2 = float(d @ d) + 1e-12
     t = np.clip(((XY[:, 0] - a[0]) * d[0] + (XY[:, 1] - a[1]) * d[1]) / L2, 0, 1)
@@ -194,7 +224,18 @@ def solve(city):
     e = detour_edges_only(pk, e, DETOUR_TARGET)
     e = greedy_cutoff(pk, e, CUTOFF_TARGET)
     e = ls_backbone(pk, e)
-    nodes, edges = grow(pk, P, e, COVER_TARGET)
+    starts = [e]                     # MST start
+    try:
+        starts.append(tsp_backbone(pk))  # TSP-cycle start
+    except Exception:
+        pass
+    best = None
+    for eb in starts:
+        nodes, edges = grow(pk, P, eb, COVER_TARGET)
+        L = float(sum(np.hypot(*(nodes[a] - nodes[b])) for a, b in edges))
+        if best is None or L < best[0]:
+            best = (L, nodes, edges)
+    nodes, edges = best[1], best[2]
     links = [[int(a), int(b)] for a, b in edges]
     return {'nodes': [[float(x), float(y)] for x, y in nodes], 'links': links,
             'peaks': list(range(n))}
