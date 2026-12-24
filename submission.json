@@ -1,0 +1,6 @@
+{
+  "practice_score": "81.2 — Berlin 55.2, Madrid 71.6, Seoul 67.3, Vienna 78.8, Warsaw 133.1; 5/5 cities beat the real railway (blob 129.5, best recipe 55.6). COVER_TARGET=0.82 was chosen after backtesting 17 extra generated cities.",
+  "how_it_works": "From the 50 peaks take an MST, then greedily add shortcut edges that best reduce all-50-pair mean detour to <=1.30, add minimum cut-off chords until no single break strands a peak, run ruin-and-recreate local search to shorten, and grow short coverage leaves from the existing network until people_near >=0.82. It is deterministic and uses only numpy/scipy/networkx plus the two input arrays.",
+  "biggest_saving": "Growing coverage as short dead-end leaves off the already-built network; independent coverage segments plus connecting them cost 149 km extra. Ruin-and-recreate local search then cut another ~5% of backbone length.",
+  "where_it_fails": "A hidden city whose real railway has people_near >0.82 (Hong Kong .865 / London .805) or mean_detour <~1.29 misses a test and scores 150; very short real networks (Cairo 196 km, Bangkok 281 km) get capped at 150 because fixed targets overbuild. On 17 unseen generated cities the average was 111.1 at .82 vs 118.4 at .78."
+}
